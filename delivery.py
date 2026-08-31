@@ -1,5 +1,6 @@
 # Test case delivery classes
 import smtplib
+import ssl
 import mailbox
 from time import sleep
 from logging import CSVLogger, DummyLogger
@@ -96,7 +97,24 @@ class SMTPDelivery(DelayMixin, DeliveryBase):
     def __init__(self, target, sender, recipients, args):
         super().__init__(target, sender, recipients, args)
         self.target = target
-        self.smtp = smtplib.SMTP(target)
+        self.smtp = self._open_connection()
+
+    def _open_connection(self):
+        """Open connection to the SMTP server, optionally with implicit TLS/STARTTLS and authentication."""
+        host, _, port_str = self.target.rpartition(":")
+        if not host:
+            host, port = self.target, None
+        else:
+            host, port = host, int(port_str)
+        if self.args.smtp_ssl:
+            smtp = smtplib.SMTP_SSL(host, port if port else 465, context=ssl.create_default_context())
+        else:
+            smtp = smtplib.SMTP(host, port if port else 25)
+        if self.args.smtp_starttls:
+            smtp.starttls(context=ssl.create_default_context())
+        if self.args.smtp_user:
+            smtp.login(self.args.smtp_user, self.args.smtp_password)
+        return smtp
 
     def deliver_testcase(self, testcase, recipient):
         super().deliver_testcase(testcase, recipient)
@@ -155,7 +173,7 @@ class SMTPDelivery(DelayMixin, DeliveryBase):
         except smtplib.SMTPServerDisconnected as e:
             self.logger.log(self.testcases.identifier, self.testcase_index, self.recipient, False, -2, str(e))
             print("! SMTP server disconnected unexpected - reconnecting: " + str(e))
-            self.smtp = smtplib.SMTP(self.target)
+            self.smtp = self._open_connection()
 
     def close(self):
         super().close()

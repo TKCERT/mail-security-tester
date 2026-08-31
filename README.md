@@ -38,6 +38,80 @@ script. Some hints:
 * Test cases can be dumped with `--output` as plain files in a directory, in MBox (`--mbox`) or MailDir (`--maildir`)
   format. This is useful to test mail user agents without sending any mails, to document or review generated test cases.
 
+### Command line examples
+
+```bash
+# List all available test classes and evasion modules
+./mail-tester.py --list
+
+# Minimal run: all active tests against a tested MX, CSV log
+./mail-tester.py -s mx0.example.org -f tester@example.org -t recipient@example.org -L results.csv
+
+# Select a single test class only
+./mail-tester.py -s mx0.example.org -t recipient@example.org -i empty
+
+# EICAR attachment test with the Content-Disposition evasion
+./mail-tester.py -s mx0.example.org -t recipient@example.org -i eicar -e content_disposition -L av-test.csv
+
+# Throttled run with automatic delay increase on 4xx SMTP errors
+./mail-tester.py -s mx0.example.org -t recipient1@example.org -t recipient2@example.org -D -Dm 10
+
+# Dry-Run: dump the generated test cases into a directory instead of sending (a -t is still required)
+./mail-tester.py -o testcases/ -i eicar -e content_disposition -t recipient@example.org
+```
+
+### Configuration files
+
+All parameters can also be stored in a plain text file, one parameter per line, leading `--` may be omitted. Append options
+(`to`, `include-test`, `exclude-test`, `evasion`) are set by repeating the line. No comment lines are supported and file
+paths must be absolute, since `~` is not expanded. An example for *tester.conf*:
+
+```
+smtp-server mx0.example.org
+sender tester@example.org
+to recipient1@example.org
+to recipient2@example.org
+include eicar
+evasion content_disposition
+auto-delay
+delay 0.5
+log results.csv
+```
+
+Invoke the test runner with the configuration file:
+
+```bash
+./mail-tester.py @tester.conf
+```
+
+### SMTP authentication
+
+Test runs can be sent through an authenticated relay instead of the tested MTA:
+
+* `--smtp-user` (`-u`): SMTP AUTH user. If given, the tool authenticates after connecting; a password is required then.
+* `--smtp-password` (`-P`): SMTP AUTH password. On shared systems prefer `--smtp-password-file` or the environment
+  variable `SMTP_PASSWORD`, because command line values are visible in the process list and in the shell history.
+* `--smtp-password-file`: Read the password from the first line of the given file (protect the file with `chmod 600`).
+  Takes precedence over `--smtp-password`.
+* `--smtp-starttls`: Upgrade the plain connection with STARTTLS before authenticating (e. g. port 587).
+* `--smtp-ssl`: Implicit TLS/SMTPS on connection with certificate validation, port 465 if no port is given. Mutually
+  exclusive with `--smtp-starttls`.
+
+If user and password are set only one-sided, the tool terminates with an error. Password precedence:
+`--smtp-password-file` > `--smtp-password` > `SMTP_PASSWORD` environment variable.
+
+Send via a relay with implicit TLS (port 465) and AUTH:
+
+```bash
+./mail-tester.py -s relay.example.org:465 --smtp-ssl \
+    --smtp-user tester@example.org --smtp-password-file .secrets/smtp.pass \
+    -f tester@example.org -t recipient@example.org -i empty -L relay-test.csv
+```
+
+Note that mail relays usually only accept the authenticated account's identity as `MAIL FROM`. Sender identity tests
+(`sender_spoofing`, `spf`, the homograph tests) must therefore be delivered to the tested MTA directly (unauthenticated,
+port 25), not through a relay.
+
 ## Development and Extension
 
 ### Tests

@@ -2,6 +2,8 @@
 # Test framework for mail security solutions
 
 import argparse
+import os
+import smtplib
 import sys
 from tests.discovery import get_tests, get_evasions
 from delivery import SMTPDelivery, FileDelivery, MBoxDelivery, MaildirDelivery
@@ -67,6 +69,12 @@ class MailTesterArgumentParser(argparse.ArgumentParser):
 
 argparser = MailTesterArgumentParser()
 argparser.add_argument("--smtp-server", "-s", default="localhost", help="SMTP server that is tested")
+argparser.add_argument("--smtp-user", "-u", help="SMTP AUTH user. If given, the tool authenticates after connecting; a password is then required (--smtp-password, --smtp-password-file or environment variable SMTP_PASSWORD)")
+argparser.add_argument("--smtp-password", "-P", help="SMTP AUTH password. On shared systems prefer --smtp-password-file or SMTP_PASSWORD (command line arguments are visible in process list and shell history)")
+argparser.add_argument("--smtp-password-file", help="Read SMTP AUTH password from the first line of this file (takes precedence over --smtp-password)")
+encryption_group = argparser.add_mutually_exclusive_group()
+encryption_group.add_argument("--smtp-starttls", action="store_true", help="Upgrade plain connection with STARTTLS before authenticating (e.g. port 587)")
+encryption_group.add_argument("--smtp-ssl", action="store_true", help="Implicit TLS / SMTPS on connect (e.g. smtp-server-ip:465)")
 argparser.add_argument("--sender", "-f", default="sender@test.invalid", help="Sender address")
 argparser.add_argument("--to", "-t", action="append", help="Recipient address. Multiple addresses can be given by repetition of parameter")
 argparser.add_argument("--send-one", "-1", action="store_true", help="Send one mail for all recipients instead of one per recipients")
@@ -90,6 +98,20 @@ mailbox_format_group = argparser.add_mutually_exclusive_group()
 mailbox_format_group.add_argument("--mbox", "-m", action="store_true", help="Dump test cases in mbox file format.")
 mailbox_format_group.add_argument("--maildir", "-M", action="store_true", help="Dump test cases in maildir directory.")
 args = argparser.parse_args()
+
+# Resolve SMTP AUTH password: --smtp-password-file > --smtp-password > $SMTP_PASSWORD
+if args.smtp_password_file:
+    try:
+        with open(args.smtp_password_file, "r") as pw_file:
+            args.smtp_password = pw_file.readline().strip()
+    except (IOError, OSError) as e:
+        print("Failed to read password file '{}': {}".format(args.smtp_password_file, str(e)), file=sys.stderr)
+        sys.exit(1)
+if args.smtp_password is None:
+    args.smtp_password = os.environ.get("SMTP_PASSWORD")
+if (args.smtp_user and not args.smtp_password) or (args.smtp_password and not args.smtp_user):
+    print("SMTP authentication requires both a user (--smtp-user) and a password (--smtp-password, --smtp-password-file or $SMTP_PASSWORD)", file=sys.stderr)
+    sys.exit(1)
 
 tests = get_tests()
 
@@ -123,7 +145,11 @@ if args.output:
     else:
         delivery = FileDelivery(*file_delivery_args)
 else:
-    delivery = SMTPDelivery(args.smtp_server, args.sender, recipients, args)
+    try:
+        delivery = SMTPDelivery(args.smtp_server, args.sender, recipients, args)
+    except smtplib.SMTPException as e:
+        print("! SMTP connection/authentication error: " + str(e), file=sys.stderr)
+        sys.exit(1)
 
 for test in tests:
     if args.include_test and test.identifier not in args.include_test \
